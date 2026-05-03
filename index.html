@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="mn">
+<head>
+<meta charset="UTF-8">
+<title>Landaa - Монгол орноор аялахуй</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet/dist/leaflet.css"/>
+<style>
+    body { margin:0; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background: #222; color: white; }
+    #map { height: 75vh; width: 100%; cursor: crosshair; }
+    #panel { padding: 15px; background: #1a1a1a; text-align: center; box-shadow: 0 2px 10px rgba(0,0,0,0.5); }
+    .stats { font-size: 1.1rem; margin: 5px 0; color: #00d4ff; }
+    #result { font-weight: bold; height: 24px; margin-bottom: 5px; color: #ffca28; }
+    
+    #overlay { 
+        position: fixed; top: 0; left: 0; width: 100%; height: 100%; 
+        background: rgba(0,0,0,0.9); z-index: 9999; 
+        display: flex; flex-direction: column; align-items: center; justify-content: center; 
+    }
+    .modal-content { background: #333; padding: 30px; border-radius: 15px; text-align: center; min-width: 300px; }
+    input { padding: 10px; border-radius: 5px; border: none; margin-bottom: 15px; width: 80%; font-size: 1rem; }
+    
+    button {
+        padding: 10px 24px; font-size: 1rem; cursor: pointer; font-weight: bold;
+        border-radius: 8px; border: none; background: #28a745; color: white; transition: 0.3s;
+    }
+    button:hover { background: #218838; transform: scale(1.05); }
+
+    table { width: 100%; margin-top: 15px; border-collapse: collapse; }
+    th, td { border-bottom: 1px solid #555; padding: 10px; text-align: left; }
+    th { color: #00d4ff; }
+
+    /* Popup-ийн текстийг уншихад амар болгох */
+    .leaflet-popup-content { color: #333; font-size: 0.95rem; line-height: 1.4; }
+</style>
+</head>
+<body>
+
+<div id="overlay">
+    <div id="inputSection" class="modal-content">
+        <h2>Та нэрээ оруулна уу:</h2>
+        <input type="text" id="playerName" placeholder="Таны нэр...">
+        <br>
+        <button onclick="startGame()">Тоглоом эхлэх</button>
+    </div>
+    
+    <div id="leaderboardSection" class="modal-content" style="display:none;">
+        <h2>Шилдэг тоглогчид</h2>
+        <table id="leaderboardTable">
+            <thead>
+                <tr>
+                    <th>Байр</th>
+                    <th>Нэр</th>
+                    <th>Таасан</th>
+                </tr>
+            </thead>
+            <tbody id="leaderboardBody"></tbody>
+        </table>
+        <br>
+        <button onclick="location.reload()">Дахин тоглох</button>
+    </div>
+</div>
+
+<div id="panel">
+    <h2 id="question">Ачаалж байна...</h2>
+    <div class="stats" id="stats"> Амь: 5 | Асуулт: 1/12 | Таасан: 0</div>
+    <div id="result"></div>
+    <button id="nextBtn" onclick="nextLocation()" style="display:none;">Дараагийн газар ➔</button>
+</div>
+
+<div id="map"></div>
+
+<script src="https://unpkg.com/leaflet/dist/leaflet.js"></script>
+
+<script>
+let map = L.map('map').setView([46.8625, 103.8467], 5);
+let markerLayer = L.layerGroup().addTo(map);
+let answerLayer = L.layerGroup().addTo(map);
+
+L.tileLayer('https://{s}.tile.openstreetmap.fr/hot/{z}/{x}/{y}.png', {
+    maxZoom: 18,
+    attribution: '&copy; OpenStreetMap'
+}).addTo(map);
+
+const originalPlaces = [
+    { name: "Гандантэгчинлэн хийд", lat: 47.9235, lng: 106.8945, description: "Монголын бурхан шашинтны төв, 26 метр өндөр Мэгжид Жанрайсиг бурхан байрладаг хийд." },
+    { name: "Чингис хааны хөшөө", lat: 47.8079, lng: 107.5300, description: "Цонжин болдогт байрлах дэлхийн хамгийн том морьт хөшөө." },
+    { name: "Тэрэлж үндэсний хүрээлэн", lat: 47.9097, lng: 107.3944, description: "Байгалийн өвөрмөц тогтоц, Мэлхий хад бүхий аялал жуулчлалын бүс." },
+    { name: "Эрдэнэ зуу хийд", lat: 47.1976, lng: 102.8420, description: "Хархорин хотод байрлах Монголын хамгийн эртний буддын шашны хийд." },
+    { name: "Хөвсгөл нуур", lat: 50.5000, lng: 100.1500, description: "Монголын хамгийн гүн, цэнгэг усны нөөц бүхий 'Далай ээж' нуур." },
+    { name: "Богд хан уул", lat: 47.7625, lng: 106.9042, description: "Дэлхийн хамгийн анхны дархан цаазат газар, Улаанбаатар хотын өмнөд уул." },
+    { name: "Хэрмэн цав", lat: 43.4819, lng: 99.8244, description: "Говьд байрлах үлэг гүрвэлийн олдвор бүхий улаан шаварлаг хавцал." },
+    { name: "Тайхар чулуу", lat: 47.6019, lng: 101.2758, description: "Архангай аймагт байрлах олон мянган жилийн түүхт бичээс бүхий боржин цохио." },
+    { name: "Цагаан суварга", lat: 44.5936, lng: 105.2392, description: "Дундговь аймагт орших эртний далайн ёроолын тогтоц бүхий өнгөт мөргөцөг." },
+    { name: "Хоргын тогоо", lat: 48.1633, lng: 99.8519, description: "Архангай аймагт орших сөнөсөн галт уулын тогоо." },
+    { name: "Мөнххайрхан уул", lat: 46.8953, lng: 91.4853, description: "Монгол Алтайн нурууны мөнх цаст, далайн түвшнөөс дээш 4362 метр оргил." },
+    { name: "Баянзаг", lat: 44.1417, lng: 103.7317, description: "Дэлхийд анх удаа үлэг гүрвэлийн өндөг олдсон улаан толгод." }
+];
+
+let places = [];
+let current = 0;
+let lives = 5;
+let correctCount = 0;
+let playerName = "";
+let attemptsPerPlace = 0;
+const MAX_ATTEMPTS = 3;
+
+function shufflePlaces() {
+    places = [...originalPlaces].sort(() => Math.random() - 0.5);
+}
+
+function startGame() {
+    playerName = document.getElementById("playerName").value.trim();
+    if (!playerName) { alert("Нэрээ оруулна уу!"); return; }
+    document.getElementById("overlay").style.display = "none";
+    shufflePlaces();
+    loadPlace();
+}
+
+function updateUI(msg = "") {
+    document.getElementById("stats").innerHTML = 
+        ` Амь: ${lives} | <b>Асуулт: ${current + 1}/${originalPlaces.length}</b> | Таасан: ${correctCount}`;
+    document.getElementById("result").innerText = msg;
+}
+
+function loadPlace() {
+    attemptsPerPlace = 0;
+    markerLayer.clearLayers();
+    answerLayer.clearLayers();
+    document.getElementById("question").innerText = "Олоорой: " + places[current].name;
+    document.getElementById("nextBtn").style.display = "none";
+    updateUI("Байршлыг олох 3 боломж байна");
+}
+
+function showCorrectLocation() {
+    const target = places[current];
+    
+    // Алтан шар өнгийн тойрог
+    L.circle([target.lat, target.lng], {
+        color: '#ffca28',
+        fillColor: '#ffca28',
+        fillOpacity: 0.3,
+        radius: 15000
+    }).addTo(answerLayer);
+
+    // Алтан шар маркер дээр дарахад DESCRIPTION харуулна
+    const goldIcon = L.icon({
+        iconUrl: 'https://raw.githubusercontent.com/pointhi/leaflet-color-markers/master/img/marker-icon-2x-gold.png',
+        shadowUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/0.7.7/images/marker-shadow.png',
+        iconSize: [25, 41],
+        iconAnchor: [12, 41],
+        popupAnchor: [1, -34],
+        shadowSize: [41, 41]
+    });
+
+    const popupContent = `
+        <div style="text-align: center;">
+            <strong style="color: #d4a017; font-size: 1.1rem;">${target.name}</strong><br>
+            <hr style="margin: 5px 0;">
+            <p style="margin: 0;">${target.description}</p>
+        </div>
+    `;
+
+    L.marker([target.lat, target.lng], { icon: goldIcon })
+     .addTo(answerLayer)
+     .bindPopup(popupContent)
+     .openPopup();
+    
+    map.flyTo([target.lat, target.lng], 7);
+}
+
+map.on('click', function(e) {
+    if (lives <= 0 || attemptsPerPlace >= MAX_ATTEMPTS || document.getElementById("nextBtn").style.display === "inline-block") return;
+
+    attemptsPerPlace++;
+    const target = places[current];
+    const distance = getDistance(e.latlng.lat, e.latlng.lng, target.lat, target.lng);
+
+    if (distance <= 50) {
+        correctCount++;
+        if (lives < 5) lives++; 
+        updateUI(`Гайхалтай! (${distance.toFixed(1)} км)`);
+        showCorrectLocation();
+        endTurn();
+    } else {
+        L.marker(e.latlng).addTo(markerLayer).bindPopup(`Буруу (${distance.toFixed(1)} км)`).openPopup();
+        
+        if (attemptsPerPlace >= MAX_ATTEMPTS) {
+            lives--;
+            showCorrectLocation();
+            
+            if (lives <= 0) {
+                updateUI(` Амь дууслаа!`);
+                setTimeout(() => {
+                    saveScore();
+                    showLeaderboard();
+                }, 3000);
+            } else {
+                updateUI(`Боломж дууслаа. -1 амь`);
+                endTurn();
+            }
+        } else {
+            updateUI(` Буруу байна. Зай: ${distance.toFixed(1)} км (Үлдсэн: ${MAX_ATTEMPTS - attemptsPerPlace})`);
+        }
+    }
+});
+
+function endTurn() {
+    document.getElementById("nextBtn").style.display = "inline-block";
+}
+
+function nextLocation() {
+    current++;
+    if (current >= places.length) {
+        saveScore();
+        alert("Тоглоом дууслаа!");
+        showLeaderboard();
+    } else {
+        loadPlace();
+        map.setView([46.8625, 103.8467], 5);
+    }
+}
+
+function getDistance(lat1, lon1, lat2, lon2) {
+    const R = 6371;
+    const dLat = (lat2 - lat1) * Math.PI / 180;
+    const dLon = (lon2 - lon1) * Math.PI / 180;
+    const a = Math.sin(dLat / 2) ** 2 + 
+              Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) * Math.sin(dLon / 2) ** 2;
+    return R * (2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)));
+}
+
+function saveScore() {
+    let history = JSON.parse(localStorage.getItem("landgame_results")) || [];
+    history.push({ name: playerName, count: correctCount, total: originalPlaces.length });
+    history.sort((a, b) => b.count - a.count);
+    localStorage.setItem("landgame_results", JSON.stringify(history.slice(0, 5)));
+}
+
+function showLeaderboard() {
+    document.getElementById("overlay").style.display = "flex";
+    document.getElementById("inputSection").style.display = "none";
+    document.getElementById("leaderboardSection").style.display = "block";
+    
+    let history = JSON.parse(localStorage.getItem("landgame_results")) || [];
+    let html = history.map((item, index) => 
+        `<tr><td>${index + 1}</td><td>${item.name}</td><td>${item.count}/${item.total}</td></tr>`
+    ).join("");
+    document.getElementById("leaderboardBody").innerHTML = html;
+}
+</script>
+
+</body>
+</html>
